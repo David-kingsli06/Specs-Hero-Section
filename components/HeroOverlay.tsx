@@ -25,6 +25,12 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
   if (reducedMotion) {
     return (
       <div className="absolute inset-0 w-full h-full pointer-events-none select-none z-20 flex flex-col justify-between p-6 md:p-12 lg:p-16">
+        {/* Same left shade as the animated layout, so the text stays readable over the white frame */}
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 -z-10 bg-[linear-gradient(90deg,rgba(20,16,14,0.78)_0%,rgba(20,16,14,0.6)_36%,transparent_62%)]"
+        />
+
         {/* Top Header / Counter */}
         <div className="flex justify-between items-start w-full">
           <p className="font-serif text-lg tracking-[0.16em] text-[#F3EDE3]">
@@ -93,6 +99,14 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
 
       {/* Subtle vignette/contrast guard on the left edge for WCAG AA readability */}
       <div className="absolute inset-y-0 left-0 w-[45vw] bg-gradient-to-r from-[#14100E]/70 via-[#14100E]/30 to-transparent pointer-events-none" />
+
+      {/* Stage 2: the white frame passes behind the headline, so deepen the shade while it shows */}
+      <div
+        aria-hidden="true"
+        className={`absolute inset-y-0 left-0 hidden md:block w-[62vw] bg-[linear-gradient(90deg,rgba(20,16,14,0.78)_0%,rgba(20,16,14,0.7)_62%,transparent_100%)] pointer-events-none transition-opacity duration-700 ${
+          activeStage === 2 ? 'opacity-100' : 'opacity-0'
+        }`}
+      />
 
       {/* Main Content Area
           Desktop (>= 1024px): left 6vw, width 34vw, vertically centered.
