@@ -57,8 +57,6 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
   // Wordmark calculation (stage 4 only, crosses 0.8)
   // Starts at letter spacing 0.4em and opacity 0. As p crosses 0.8, tightens to 0.08em and opacity 1 over 1400ms
   const isStage4 = activeStage === 4;
-  const stage4P = Math.max(0, Math.min(1, (progress - 0.75) / 0.25));
-  const wordmarkTighten = progress >= 0.8;
   const wordmarkProgress = Math.max(0, Math.min(1, (progress - 0.8) / 0.2));
   const wordmarkOpacity = wordmarkProgress;
   const wordmarkTracking = 0.4 - wordmarkProgress * (0.4 - 0.08); // 0.4em -> 0.08em

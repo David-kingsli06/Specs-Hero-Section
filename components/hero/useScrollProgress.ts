@@ -21,7 +21,6 @@ export function useScrollProgress(containerRef: React.RefObject<HTMLElement | nu
 
   const rawProgressRef = useRef(0);
   const dampedProgressRef = useRef(0);
-  const lastRawProgressRef = useRef(0);
   const stationaryTimerRef = useRef<NodeJS.Timeout | null>(null);
 
   useEffect(() => {

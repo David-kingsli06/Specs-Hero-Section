@@ -20,7 +20,8 @@ export const ScrollHero: React.FC = () => {
 
   // Client-only initialization
   useEffect(() => {
-    setCapabilities(getDeviceCapabilities());
+    // Read after the first paint, so the server and client first renders match.
+    const frame = requestAnimationFrame(() => setCapabilities(getDeviceCapabilities()));
 
     const handleResize = () => {
       setCapabilities((prev) => ({
@@ -30,7 +31,10 @@ export const ScrollHero: React.FC = () => {
     };
 
     window.addEventListener('resize', handleResize, { passive: true });
-    return () => window.removeEventListener('resize', handleResize);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener('resize', handleResize);
+    };
   }, []);
 
   const { progress, dampedProgress, isStationary } = useScrollProgress(

@@ -1,8 +1,7 @@
 'use client';
 
-import React, { useRef, useState, useEffect } from 'react';
+import React, { useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
-import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 import { ProceduralGlasses } from './ProceduralGlasses';
 import { createMaterials } from '@/lib/materials';
@@ -17,26 +16,13 @@ interface GlassesProps {
 
 export const Glasses: React.FC<GlassesProps> = ({
   progress,
-  isStationary,
   reducedMotion,
   isLowEnd,
 }) => {
   const rootRef = useRef<THREE.Group | null>(null);
-  const [hasGLB, setHasGLB] = useState<boolean | null>(null);
 
   // Material instances
   const materials = React.useMemo(() => createMaterials(isLowEnd), [isLowEnd]);
-
-  // Check if /models/sunglasses.glb exists via a single HEAD request
-  useEffect(() => {
-    fetch('/models/sunglasses.glb', { method: 'HEAD' })
-      .then((res) => {
-        setHasGLB(res.ok && res.status !== 404);
-      })
-      .catch(() => {
-        setHasGLB(false);
-      });
-  }, []);
 
   // Geometry deformer state
   const deformerRef = useRef<{
@@ -96,7 +82,7 @@ export const Glasses: React.FC<GlassesProps> = ({
     const easeInOutQuad = (t: number) =>
       t < 0.5 ? 2 * t * t : -1 + (4 - 2 * t) * t;
     const rotYProgress = easeInOutQuad(stage3Raw);
-    let targetRotY = (1 - rotYProgress) * (Math.PI / 2);
+    const targetRotY = (1 - rotYProgress) * (Math.PI / 2);
 
     // 2. Front bow displacement: sine.inOut between 0 and 0.6 units
     // Reaches peak flex midway through stage 3 (around stage3Raw = 0.5), returning to 0 at stage3Raw = 1

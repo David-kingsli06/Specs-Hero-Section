@@ -1,6 +1,5 @@
-const fs = require('fs');
-const path = require('path');
-const { execSync } = require('child_process');
+import path from 'path';
+import { execSync } from 'child_process';
 
 const framesDir = path.join(process.cwd(), 'public', 'frames');
 

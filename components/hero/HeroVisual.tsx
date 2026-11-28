@@ -23,7 +23,6 @@ function sineInOut(t: number): number {
 }
 
 export const HeroVisual: React.FC<HeroVisualProps> = ({
-  progress,
   dampedProgress,
   isStationary,
   reducedMotion,
