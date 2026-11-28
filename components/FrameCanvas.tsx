@@ -1,7 +1,9 @@
 'use client';
 
-import React, { useRef, useEffect, useState, useCallback } from 'react';
+import React, { useRef, useEffect, useState } from 'react';
 import { TOTAL_FRAMES, getFramePath, progressToFrameIndex } from '@/lib/frames';
+import { createFrameStore, getDecodeWindowSize } from '@/lib/frameStore';
+import { drawCover, fitCanvas } from '@/lib/canvas';
 
 interface FrameCanvasProps {
   progress: number; // raw progress (0 to 1)
@@ -10,6 +12,10 @@ interface FrameCanvasProps {
   onLoadingProgress?: (ratio: number) => void;
 }
 
+const FRAME_ZOOM = 1.04; // slight centre crop
+
+const toFrame = (progress: number) => progressToFrameIndex(progress);
+
 export const FrameCanvas: React.FC<FrameCanvasProps> = ({
   progress,
   reducedMotion,
@@ -17,232 +23,114 @@ export const FrameCanvas: React.FC<FrameCanvasProps> = ({
   onLoadingProgress,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const imagesRef = useRef<(HTMLImageElement | null)[]>(new Array(TOTAL_FRAMES).fill(null));
-  const decodedRef = useRef<boolean[]>(new Array(TOTAL_FRAMES).fill(false));
-  const currentDrawnIndexRef = useRef<number>(-1);
-
-  // Smooth lerp state: applied to p only
-  const smoothProgressRef = useRef<number>(progress);
-  const targetProgressRef = useRef<number>(progress);
-  targetProgressRef.current = progress;
-
+  const targetRef = useRef(progress);
+  const wakeRef = useRef<() => void>(() => {});
   const [canvasVisible, setCanvasVisible] = useState(false);
-  const [isLowEnd, setIsLowEnd] = useState(false);
 
-  // Check device tier
+  // The callbacks are new on every parent render. Keeping them in refs stops
+  // that from restarting the frame loader.
+  const onReadyRef = useRef(onFirstFramesDecoded);
+  const onProgressRef = useRef(onLoadingProgress);
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      setIsLowEnd(Boolean(navigator.hardwareConcurrency && navigator.hardwareConcurrency < 4));
-    }
-  }, []);
+    onReadyRef.current = onFirstFramesDecoded;
+    onProgressRef.current = onLoadingProgress;
+  });
 
-  /**
-   * Cover draw with 104% center crop
-   */
-  const drawCoverImage = useCallback(
-    (ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement, img: HTMLImageElement) => {
-      const cWidth = canvas.width;
-      const cHeight = canvas.height;
-      const iWidth = img.naturalWidth;
-      const iHeight = img.naturalHeight;
-
-      if (cWidth === 0 || cHeight === 0 || iWidth === 0 || iHeight === 0) return;
-
-      const cropScale = 1.04;
-      const baseScale = Math.max(cWidth / iWidth, cHeight / iHeight);
-      const renderScale = baseScale * cropScale;
-
-      const renderW = iWidth * renderScale;
-      const renderH = iHeight * renderScale;
-      const offsetX = (cWidth - renderW) / 2;
-      const offsetY = (cHeight - renderH) / 2;
-
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
-      ctx.clearRect(0, 0, cWidth, cHeight);
-      ctx.drawImage(img, offsetX, offsetY, renderW, renderH);
-    },
-    []
-  );
-
-  // Draw frame only when index changes
-  const drawFrame = useCallback(
-    (frameIndex: number) => {
-      const canvas = canvasRef.current;
-      if (!canvas) return;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-
-      const img = imagesRef.current[frameIndex];
-      if (!img || !img.complete || img.naturalWidth === 0) {
-        // Fallback to nearest loaded frame
-        for (let offset = 1; offset < 40; offset++) {
-          const prev = imagesRef.current[frameIndex - offset];
-          if (prev && prev.complete && prev.naturalWidth > 0) {
-            drawCoverImage(ctx, canvas, prev);
-            currentDrawnIndexRef.current = frameIndex - offset;
-            return;
-          }
-          const next = imagesRef.current[frameIndex + offset];
-          if (next && next.complete && next.naturalWidth > 0) {
-            drawCoverImage(ctx, canvas, next);
-            currentDrawnIndexRef.current = frameIndex + offset;
-            return;
-          }
-        }
-        return;
-      }
-
-      drawCoverImage(ctx, canvas, img);
-      currentDrawnIndexRef.current = frameIndex;
-    },
-    [drawCoverImage]
-  );
-
-  // Resize canvas with DPR [1, 2] cap
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
+    targetRef.current = progress;
+    wakeRef.current();
+  }, [progress]);
 
-    const handleResize = () => {
-      const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
-      const rect = canvas.getBoundingClientRect();
-      const newW = Math.round(rect.width * dpr);
-      const newH = Math.round(rect.height * dpr);
-
-      if (canvas.width !== newW || canvas.height !== newH) {
-        canvas.width = newW;
-        canvas.height = newH;
-        if (currentDrawnIndexRef.current >= 0) {
-          drawFrame(currentDrawnIndexRef.current);
-        } else {
-          drawFrame(0);
-        }
-      }
-    };
-
-    handleResize();
-    window.addEventListener('resize', handleResize, { passive: true });
-    return () => window.removeEventListener('resize', handleResize);
-  }, [drawFrame]);
-
-  // Preload and confirm all 192 webp frames (frame_000.webp to frame_191.webp)
-  useEffect(() => {
-    let loadedCount = 0;
-    const totalToLoad = TOTAL_FRAMES;
-    let initialDecodedFired = false;
-
-    const loadFrame = (index: number) => {
-      if (imagesRef.current[index]) return Promise.resolve();
-
-      return new Promise<void>((resolve) => {
-        const img = new Image();
-        const src = getFramePath(index);
-        img.src = src;
-
-        const onDone = () => {
-          imagesRef.current[index] = img;
-          decodedRef.current[index] = true;
-          loadedCount++;
-
-          if (onLoadingProgress) {
-            onLoadingProgress(loadedCount / totalToLoad);
-          }
-
-          if (!initialDecodedFired && (loadedCount >= 5 || index === 0)) {
-            initialDecodedFired = true;
-            setCanvasVisible(true);
-            drawFrame(0);
-            if (onFirstFramesDecoded) onFirstFramesDecoded();
-          }
-
-          // If current viewing index matches, draw immediately
-          const currentTargetIndex = progressToFrameIndex(smoothProgressRef.current, isLowEnd);
-          if (index === currentTargetIndex) {
-            drawFrame(index);
-          }
-
-          resolve();
-        };
-
-        const onError = () => {
-          console.error(`[FrameCanvas] Failed to load frame: ${src}`);
-          resolve();
-        };
-
-        if ('decode' in img) {
-          (img as HTMLImageElement).decode().then(onDone).catch(onDone);
-        } else {
-          (img as HTMLImageElement).onload = onDone;
-          (img as HTMLImageElement).onerror = onError;
-        }
-      });
-    };
-
-    // Priority 1: Load first 20 frames immediately
-    const loadAll = async () => {
-      const firstBatch = [];
-      for (let i = 0; i < Math.min(20, TOTAL_FRAMES); i++) {
-        firstBatch.push(loadFrame(i));
-      }
-      await Promise.all(firstBatch);
-
-      // Priority 2: Preload remaining frames in batches of 12
-      let idx = 20;
-      const loadNext = () => {
-        if (idx >= TOTAL_FRAMES) return;
-        const batch = [];
-        for (let b = 0; b < 12 && idx < TOTAL_FRAMES; b++, idx++) {
-          batch.push(loadFrame(idx));
-        }
-        Promise.all(batch).then(() => {
-          setTimeout(loadNext, 4);
-        });
-      };
-      loadNext();
-    };
-
-    loadAll();
-  }, [onFirstFramesDecoded, onLoadingProgress, drawFrame, isLowEnd]);
-
-  // Animation frame loop:
-  // Apply 0.06 lerp to p only. Then compute target index = round(p * 191).
-  // Redraw ONLY when index changes.
+  // Frame loading, canvas drawing and smoothed playback
   useEffect(() => {
     if (reducedMotion) return;
 
-    let animId: number;
+    const canvas = canvasRef.current;
+    const ctx = canvas?.getContext('2d', { alpha: false });
+    if (!canvas || !ctx) return;
 
-    const renderLoop = () => {
-      const targetP = targetProgressRef.current;
-      const currentP = smoothProgressRef.current;
-      const lerpFactor = 0.06;
+    let current = targetRef.current; // eased progress, 0 to 1
+    let targetFrame = toFrame(current);
+    let drawnBitmap: ImageBitmap | null = null;
+    let drawRequest = 0;
+    let loop = 0;
+    let lastTime = 0;
 
-      // 1. Lerp applied to p only
-      const nextP = currentP + (targetP - currentP) * lerpFactor;
-      smoothProgressRef.current = nextP;
-
-      // 2. Compute target index as round(p * 191)
-      const targetIndex = progressToFrameIndex(nextP, isLowEnd);
-
-      // 3. Log current p and index in console during development
-      if (process.env.NODE_ENV === 'development') {
-        if (Math.abs(targetP - currentP) > 0.0005) {
-          console.log(`[FrameScrub] p: ${nextP.toFixed(4)} | index: ${targetIndex} / 191`);
+    const store = createFrameStore({
+      scenes: [{ folder: 'verity', frameCount: TOTAL_FRAMES }],
+      getUrl: (_folder, frameNumber) => getFramePath(frameNumber - 1),
+      windowSize: getDecodeWindowSize(),
+      // Decodes finish in bursts, so draw at most once per screen refresh.
+      onDecoded: () => {
+        if (drawRequest) return;
+        drawRequest = requestAnimationFrame(() => {
+          drawRequest = 0;
+          draw();
+        });
+      },
+      onProgress: (percent, ready) => {
+        onProgressRef.current?.(percent / 100);
+        if (ready) {
+          setCanvasVisible(true);
+          onReadyRef.current?.();
         }
-      }
+      },
+    });
 
-      // 4. Redraw ONLY when index changes
-      if (targetIndex !== currentDrawnIndexRef.current) {
-        drawFrame(targetIndex);
-      }
+    // Draws the best available frame, skipping repeat draws.
+    function draw() {
+      if (!ctx) return;
+      const nearest = store.getNearest(targetFrame);
+      if (!nearest || nearest.bitmap === drawnBitmap) return;
+      drawCover(ctx, nearest.bitmap, FRAME_ZOOM);
+      drawnBitmap = nearest.bitmap;
+    }
 
-      animId = requestAnimationFrame(renderLoop);
+    const showFrame = () => {
+      const frame = toFrame(current);
+      if (frame !== targetFrame) {
+        targetFrame = frame;
+        store.setPlayhead(frame);
+      }
+      draw();
     };
 
-    animId = requestAnimationFrame(renderLoop);
-    return () => cancelAnimationFrame(animId);
-  }, [reducedMotion, isLowEnd, drawFrame]);
+    // Eases at the same speed on any refresh rate, and stops once caught up.
+    const tick = (time: number) => {
+      const elapsed = Math.min(0.1, lastTime ? (time - lastTime) / 1000 : 1 / 60);
+      lastTime = time;
+      const target = targetRef.current;
+      current += (target - current) * (1 - Math.exp(-elapsed / 0.27));
+      const settled = Math.abs(target - current) < 0.0005;
+      if (settled) current = target;
+      showFrame();
+      loop = settled ? 0 : requestAnimationFrame(tick);
+      if (settled) lastTime = 0;
+    };
+    wakeRef.current = () => {
+      if (!loop) loop = requestAnimationFrame(tick);
+    };
+
+    const resizeObserver = new ResizeObserver(() => {
+      if (fitCanvas(canvas)) {
+        drawnBitmap = null; // resizing clears the canvas
+        draw();
+      }
+    });
+    resizeObserver.observe(canvas);
+    fitCanvas(canvas);
+    store.setPlayhead(targetFrame);
+    store.start();
+    wakeRef.current();
+
+    return () => {
+      wakeRef.current = () => {};
+      resizeObserver.disconnect();
+      cancelAnimationFrame(loop);
+      cancelAnimationFrame(drawRequest);
+      store.destroy();
+    };
+  }, [reducedMotion]);
 
   if (reducedMotion) return null;
 
@@ -251,7 +139,7 @@ export const FrameCanvas: React.FC<FrameCanvasProps> = ({
       ref={canvasRef}
       role="img"
       aria-label="Verity Frame Co. sunglasses, shown flexing in hand, turning to show every side, and settling in their final form as you scroll."
-      className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-600 ease-out pointer-events-none ${
+      className={`absolute inset-0 w-full h-full transition-opacity duration-600 ease-out pointer-events-none ${
         canvasVisible ? 'opacity-100' : 'opacity-0'
       }`}
     />

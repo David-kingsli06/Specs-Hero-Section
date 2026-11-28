@@ -39,7 +39,10 @@ export const Hero: React.FC = () => {
 
     const handleWheel = (e: WheelEvent) => {
       // Threshold to distinguish deliberate scroll from trackpad jitter
-      if (Math.abs(e.deltaY) < 25 || isTransitioningRef.current) return;
+      if (e.ctrlKey) return; // pinch or Ctrl+wheel zoom
+      // Some browsers report the wheel in lines or pages instead of pixels.
+      const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? window.innerHeight : 1;
+      if (Math.abs(e.deltaY * unit) < 25 || isTransitioningRef.current) return;
 
       if (e.deltaY > 0) {
         // Scroll down -> next stage
@@ -102,6 +105,8 @@ export const Hero: React.FC = () => {
 
     // Keyboard ArrowDown / ArrowUp navigation
     const handleKeyDown = (e: KeyboardEvent) => {
+      // Leave Space to a focused button, so keyboard users can press it.
+      if (e.key === ' ' && e.target instanceof HTMLButtonElement) return;
       if (isTransitioningRef.current) return;
       if (e.key === 'ArrowDown' || e.key === 'PageDown' || e.key === ' ') {
         e.preventDefault();
